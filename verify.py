@@ -94,4 +94,23 @@ with tempfile.TemporaryDirectory() as td:
     physical["device_kind"]="physical";probe(physical,0,release_eligible=False)
     (case/"actual-image.txt").unlink();probe(physical,1,rule_ids=["R30"])
     bad=copy.deepcopy(good);bad["artifacts"][0]["path"]="../other-project";probe(bad,2,status="INVALID")
+with tempfile.TemporaryDirectory() as td:
+    path=pathlib.Path(td)/"test.json"
+    base={"schema_version":1,"request":"memoryless-depth-attachment","platform":"macOS","sdk_version":"13.3",
+          "os_version":"13.1","descriptor":{"pixel_format":"depth32Float","samples":1},"apple_family_1":True,
+          "sample_count_supported":True,"matching_attachment_allocated":True}
+    def cap(row,code,status):
+        path.write_text(json.dumps(row))
+        call(["capability",str(path)],code,{"status":status,"evidence_level":"REPLAY","runtime":"NOT_RUN"})
+    for name in ("Apple","Intel/AMD","unknown"):
+        for field in (None,"platform","sdk_version","os_version","descriptor","apple_family_1","sample_count_supported","matching_attachment_allocated"):
+            row={**base,"display_name":name}
+            if name=="Intel/AMD":row["apple_family_1"]=False;row["matching_attachment_allocated"]=None
+            if name=="unknown":row["apple_family_1"]=None
+            if field:row.pop(field)
+            code=1 if name=="Intel/AMD" and field!="apple_family_1" else 0 if name=="Apple" and field is None else 3
+            cap(row,code,{0:"PASS",1:"FAIL",3:"UNKNOWN"}[code])
+    cap({**base,"os_version":"10.15.7"},1,"FAIL")
+    cap({**base,"descriptor":{"pixel_format":"depth32Float","samples":4}},3,"UNKNOWN")
+    cap({**base,"matching_attachment_allocated":False},1,"FAIL")
 print(f"PASS {checks} independent public CLI invocations. Host-only; no Apple SDK, GPU, or blind benchmark claim.")
