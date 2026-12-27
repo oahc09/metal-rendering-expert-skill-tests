@@ -33,4 +33,7 @@ if result.returncode:
 result=subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name("paired_timing.py")),str(args.skill)])
 if result.returncode:
     sys.exit(result.returncode)
+result=subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name("frame_ring.py")),str(args.skill)])
+if result.returncode:
+    sys.exit(result.returncode)
 print(json.dumps({"status":"PASS","suite":"host","text_route_parity":True,"runtime":"NOT_RUN","release_eligible":False}))
