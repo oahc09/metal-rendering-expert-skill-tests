@@ -1,0 +1,64 @@
+name: Metal macOS SDK verification
+on:
+  push:
+    branches: ['feat/metal-frame-ownership']
+    paths: ['.github/workflows/macos-sdk-verification.yml']
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - name: Check out exact public test candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 9744fa910c0a7aa5c018519a3c1c630b1ddd6889
+          path: tests
+          persist-credentials: false
+      - name: Check out exact paired public skill
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: oahc09/metal-rendering-expert-skill
+          ref: d50ca2b1b2d85af5d529b464b2978978db3758a8
+          path: skill
+          persist-credentials: false
+      - name: Record verified inputs and Apple toolchain
+        run: |
+          set -eu
+          test "$(git -C tests rev-parse HEAD)" = '9744fa910c0a7aa5c018519a3c1c630b1ddd6889'
+          test "$(git -C skill rev-parse HEAD)" = 'd50ca2b1b2d85af5d529b464b2978978db3758a8'
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --sdk macosx clang++ --version
+          if xcrun --sdk macosx --find metal; then echo "Metal frontend found (no MSL shader compilation claimed)"; else echo "::notice::Metal frontend not found; SDK compile tested separately."; fi
+      - name: Compile and link the actual public Metal device probe
+        run: |
+          xcrun --sdk macosx clang++ -fobjc-arc -mmacosx-version-min=11.0 -framework Foundation -framework Metal skill/tools/probe.mm -o "$RUNNER_TEMP/metal-device-probe"
+      - name: Observe default MTLDevice and real descriptor allocation independently
+        run: |
+          rc=0
+          "$RUNNER_TEMP/metal-device-probe" > "$RUNNER_TEMP/device.json" || rc=$?
+          python3 - "$rc" "$RUNNER_TEMP/device.json" <<'PY'
+          import json, sys
+          code = int(sys.argv[1])
+          row = json.load(open(sys.argv[2]))
+          assert row["schema_version"] == 1 and row["platform"] == "macOS"
+          assert row["request"] == "memoryless-depth-attachment"
+          assert row["descriptor"] == {"pixel_format":"depth32Float","samples":1}
+          assert code in (0,3), code
+          family, samples, alloc = [row[k] for k in ("apple_family_1","sample_count_supported","matching_attachment_allocated")]
+          if code == 3:
+              assert family is samples is alloc is None
+          else:
+              assert type(family) is bool and type(samples) is bool
+              if family and samples: assert type(alloc) is bool
+              else: assert alloc is None
+          receipt = {"sdk":row["sdk_version"],"os":row["os_version"],"default_device":code==0,"apple_family_1":family,"sample_count_supported":samples,"matching_attachment_allocated":alloc,"pixel_validation":"NOT_RUN","physical_hardware_accepted":False,"release_accepted":False}
+          print(json.dumps(receipt))
+          if code==3 or alloc is not True:
+              print("::notice::No positive allocation witness; physical and image gates not accepted.")
+          PY
+      - name: Run independent public host regressions
+        if: ${{ !cancelled() && hashFiles('tests/run.py') != '' && hashFiles('skill/tools/metal.py') != '' }}
+        run: python3 tests/run.py --suite host --skill "$GITHUB_WORKSPACE/skill"
