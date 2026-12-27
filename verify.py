@@ -67,4 +67,31 @@ with tempfile.TemporaryDirectory() as tmp:
         q=copy.deepcopy(frame);q[field]=item;replay(q,2,status="INVALID")
     q=copy.deepcopy(frame);q["passes"].insert(1,{"id":"overwrite","writes":["z"],"store":"store"})
     replay(q,1,rule_ids=["R07"],edges=[["overwrite","z","f"]])
+# Synthetic receipt integrity cases; no private blind data or hardware provenance.
+import hashlib
+with tempfile.TemporaryDirectory() as td:
+    root=pathlib.Path(td); case=root/"case";case.mkdir();man=case/"manifest.json";index=root/"index.json"
+    pins={"skill_commit":"a"*40,"tests_commit":"b"*40,"package_sha256":"c"*64}
+    plan={"schema_version":1,"expected":{**pins,"suite":"host"},"receipts":["case/manifest.json"]}
+    index.write_text(json.dumps(plan))
+    def probe(m, code, **fields):
+        man.write_text(json.dumps(m))
+        return call(["validate",str(index)],code,fields)
+    def art(role,contents):
+        p=case/(role+".txt");p.write_text(contents)
+        return {"role":role,"path":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+    good={**pins,"run_id":"public-control","suite":"host","status":"PASS","artifacts":[art("run-log","host output")]}
+    probe(good,0,release_eligible=False,runtime="NOT_RUN")
+    bad=copy.deepcopy(good);bad["skill_commit"]="f"*40;probe(bad,1,rule_ids=["R30"])
+    bad=copy.deepcopy(good);bad["artifacts"][0]["sha256"]="0"*64;probe(bad,1,rule_ids=["R30"])
+    plan["receipts"]*=2;index.write_text(json.dumps(plan));probe(good,1,rule_ids=["R30"])
+    plan["receipts"]=plan["receipts"][:1];index.write_text(json.dumps(plan))
+    physical={**good,"suite":"runtime","device_kind":"simulator","backend":"Metal",
+              "artifacts":good["artifacts"]+[art(role,"format-only "+role) for role in
+              ("reference-image","actual-image","diff-image","numeric-diff","device-probe")]}
+    plan["expected"]["suite"]="runtime";index.write_text(json.dumps(plan));probe(good,1,rule_ids=["R30"])
+    probe(physical,1,rule_ids=["R30"])
+    physical["device_kind"]="physical";probe(physical,0,release_eligible=False)
+    (case/"actual-image.txt").unlink();probe(physical,1,rule_ids=["R30"])
+    bad=copy.deepcopy(good);bad["artifacts"][0]["path"]="../other-project";probe(bad,2,status="INVALID")
 print(f"PASS {checks} independent public CLI invocations. Host-only; no Apple SDK, GPU, or blind benchmark claim.")
